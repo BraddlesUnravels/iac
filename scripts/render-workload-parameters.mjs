@@ -18,16 +18,17 @@ export const renderWorkloadParameters = ({
   const workload = catalog.workloads[contract.application];
 
   const customDomainEnabled = contract.customDomain.enabled === true;
-  const customDomainName = customDomainEnabled
-    ? workload.customDomainName
-    : '';
+  const customDomains = customDomainEnabled
+    ? evidence.customDomains
+    : { primary: null, additional: [] };
+  const customDomainName = customDomains.primary ?? '';
   const customDomainCertificateId = customDomainEnabled
-    ? workload.certificateResourceId
+    ? workload.customDomainCertificateId
     : '';
   const additionalCustomDomains = customDomainEnabled
-    ? (workload.additionalCustomDomains ?? []).map((domain) => ({
-        name: domain.name,
-        certificateId: domain.certificateResourceId,
+    ? customDomains.additional.map((name, index) => ({
+        name,
+        certificateId: workload.additionalCustomDomainCertificateIds[index],
       }))
     : [];
 

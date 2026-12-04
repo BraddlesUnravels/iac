@@ -78,10 +78,12 @@ reach an already-running revision until it restarts or a new release is deployed
 
 ## Custom domains
 
-The catalog owns the hostname and environment-scoped managed certificate IDs.
-The contract enables custom-domain bindings; the release stack binds them with
-SNI. The primary hostname, `www.braddlesunravels.online`, is injected as
-`AZURE_CUSTOM_DOMAIN`. The additional binding is `braddlesunravels.online`.
+The source repository supplies the primary hostname and any additional
+hostnames in the `customDomains` release-payload field. The IaC catalog owns the
+environment-scoped managed certificate IDs; additional hostnames map to
+`additionalCustomDomainCertificateIds` in array order. The contract enables
+custom-domain bindings; the release stack binds them with SNI. The primary
+hostname is injected as `AZURE_CUSTOM_DOMAIN`.
 
 DNS is managed manually. Verify the current Container App FQDN, environment
 static IP, certificate state, and DNS records before any change. Do not copy an

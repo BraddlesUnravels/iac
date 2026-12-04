@@ -28,8 +28,9 @@ jobs:
           .github/workflows/deploy-single-container-release.yml
 
           Accepted repository_dispatch types:
-            - single-container-web-release-v1 (preferred)
+            - single-container-web-release-v2 (preferred)
             - qwik-website-release-v1 (legacy alias)
 
           client_payload.application must equal "qwik-website".
+          client_payload.schemaVersion must equal 2.
           MSG

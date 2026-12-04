@@ -331,8 +331,8 @@ run_verify() {
 
   # Optional catalog fields may be null before cert/DNS cutover. jq -e treats
   # empty string as failure (exit 4), so use plain -r here.
-  custom_domain="$(jq -r --arg app "${APPLICATION}" '.workloads[$app].customDomainName // empty' "${CATALOG_FILE}")"
-  certificate_id="$(jq -r --arg app "${APPLICATION}" '.workloads[$app].certificateResourceId // empty' "${CATALOG_FILE}")"
+  custom_domain="$(jq -r '.customDomains.primary // empty' "${EVIDENCE_FILE}")"
+  certificate_id="$(jq -r --arg app "${APPLICATION}" '.workloads[$app].customDomainCertificateId // empty' "${CATALOG_FILE}")"
   fqdn="$(jq -er '.properties.configuration.ingress.fqdn' <<<"${app_json}")"
 
   if [[ -n "${custom_domain}" ]]; then
@@ -368,11 +368,15 @@ run_verify() {
         echo "Sticky additional domain binding missing or mismatched for ${extra_host}" >&2
         exit 1
       fi
-    done < <(jq -r --arg app "${APPLICATION}" '
-      (.workloads[$app].additionalCustomDomains // [])
-      | .[]
-      | "\(.name)\t\(.certificateResourceId)"
-    ' "${CATALOG_FILE}")
+    done < <(jq -r \
+      --arg app "${APPLICATION}" \
+      --argfile evidence "${EVIDENCE_FILE}" '
+        .workloads[$app].additionalCustomDomainCertificateIds as $certificates
+        | $evidence.customDomains.additional
+        | to_entries[]
+        | . as $domain
+        | "\($domain.value)\t\($certificates[$domain.key])"
+      ' "${CATALOG_FILE}")
 
     azure_custom_domain="$(jq -er '
       (.properties.template.containers[0].env // [])

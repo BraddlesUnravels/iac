@@ -62,6 +62,10 @@ fi
     releaseId: 1,
     imageTag: `${catalog.azure.containerRegistryLoginServer}/qwik-website:${sourceSha}`,
     imageDigest: digest,
+    customDomains: {
+      primary: 'www.braddlesunravels.online',
+      additional: ['braddlesunravels.online'],
+    },
   }));
   return {
     evidencePath,
