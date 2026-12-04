@@ -73,6 +73,8 @@ if [[ "${contract_stack}" != "${SUPPORTED_STACK}" ]]; then
   exit 1
 fi
 
+node "${ROOT_DIR}/scripts/validate-custom-domains.mjs" \
+  "${EVIDENCE_FILE}" "${CATALOG_FILE}" "${CONTRACT_FILE}"
 
 subscription_id="$(jq -er '.azure.subscriptionId' "${CATALOG_FILE}")"
 tenant_id="$(jq -er '.azure.tenantId' "${CATALOG_FILE}")"
@@ -120,7 +122,32 @@ if [[ "${OPERATION}" != 'verify' ]]; then
     --url "https://management.azure.com/subscriptions/${subscription_id}/resourceGroups/${resource_group}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01" \
     --output json > "${permissions_file}"
   node "${ROOT_DIR}/scripts/validate-deployment-permissions.mjs" \
-    "${permissions_file}" "${OPERATION}"
+    "${permissions_file}" "${OPERATION}" "${EVIDENCE_FILE}"
+
+  certificates_file="${temporary_directory}/certificates.json"
+  az containerapp env certificate list \
+    --subscription "${subscription_id}" \
+    --resource-group "${resource_group}" \
+    --name "$(jq -er --arg app "${APPLICATION}" '.workloads[$app].containerAppsEnvironmentName' "${CATALOG_FILE}")" \
+    --output json > "${certificates_file}"
+  resolved_evidence="${temporary_directory}/domain-evidence.json"
+  resolution_status=0
+  node "${ROOT_DIR}/scripts/validate-custom-domains.mjs" \
+    "${EVIDENCE_FILE}" "${CATALOG_FILE}" "${CONTRACT_FILE}" "${certificates_file}" \
+    > "${resolved_evidence}" || resolution_status=$?
+  if [[ -n "${GITHUB_OUTPUT:-}" && -s "${resolved_evidence}" ]]; then
+    {
+      echo "domain-resolution=$(jq -c '.domainResolution' "${resolved_evidence}")"
+      echo "skipped-domains=$(jq -c '.domainResolution.skipped' "${resolved_evidence}")"
+    } >> "${GITHUB_OUTPUT}"
+  fi
+  if [[ "${resolution_status}" -ne 0 ]]; then
+    exit "${resolution_status}"
+  fi
+  mv "${resolved_evidence}" "${EVIDENCE_FILE}"
+elif ! jq -e '.domainResolution' "${EVIDENCE_FILE}" >/dev/null; then
+  echo 'Live verification requires the domain certificate resolution used during apply.' >&2
+  exit 1
 fi
 
 resolve_and_render() {
@@ -329,19 +356,17 @@ run_verify() {
     exit 1
   fi
 
-  # Optional catalog fields may be null before cert/DNS cutover. jq -e treats
-  # empty string as failure (exit 4), so use plain -r here.
-  custom_domain="$(jq -r '.customDomains.primary // empty' "${EVIDENCE_FILE}")"
-  certificate_id="$(jq -r --arg app "${APPLICATION}" '.workloads[$app].customDomainCertificateId // empty' "${CATALOG_FILE}")"
+  custom_domain="$(jq -er '.domainResolution.bindings[0].name' "${EVIDENCE_FILE}")"
+  certificate_id="$(jq -er '.domainResolution.bindings[0].certificateId' "${EVIDENCE_FILE}")"
   fqdn="$(jq -er '.properties.configuration.ingress.fqdn' <<<"${app_json}")"
 
   if [[ -n "${custom_domain}" ]]; then
-    bound_domain="$(jq -er --arg host "${custom_domain}" '
+    bound_domain="$(jq -r --arg host "${custom_domain}" '
       (.properties.configuration.ingress.customDomains // [])
       | map(select(.name == $host and .bindingType == "SniEnabled"))
       | .[0].name // empty
     ' <<<"${app_json}")"
-    bound_cert="$(jq -er --arg host "${custom_domain}" '
+    bound_cert="$(jq -r --arg host "${custom_domain}" '
       (.properties.configuration.ingress.customDomains // [])
       | map(select(.name == $host and .bindingType == "SniEnabled"))
       | .[0].certificateId // empty
@@ -352,31 +377,28 @@ run_verify() {
       exit 1
     fi
 
-    if [[ -n "${certificate_id}" && "${bound_cert}" != "${certificate_id}" ]]; then
+    if ! jq -en --arg actual "${bound_cert}" --arg expected "${certificate_id}" \
+      '($actual | ascii_downcase) == ($expected | ascii_downcase)' >/dev/null; then
       echo "Sticky certificate binding mismatch for ${custom_domain}" >&2
       exit 1
     fi
 
     while IFS=$'\t' read -r extra_host extra_cert; do
       [[ -z "${extra_host}" ]] && continue
-      extra_bound="$(jq -er --arg host "${extra_host}" '
+      extra_bound="$(jq -r --arg host "${extra_host}" '
         (.properties.configuration.ingress.customDomains // [])
         | map(select(.name == $host and .bindingType == "SniEnabled"))
         | .[0].certificateId // empty
       ' <<<"${app_json}")"
-      if [[ "${extra_bound}" != "${extra_cert}" ]]; then
+      if ! jq -en --arg actual "${extra_bound}" --arg expected "${extra_cert}" \
+        '($actual | ascii_downcase) == ($expected | ascii_downcase)' >/dev/null; then
         echo "Sticky additional domain binding missing or mismatched for ${extra_host}" >&2
         exit 1
       fi
-    done < <(jq -r \
-      --arg app "${APPLICATION}" \
-      --argfile evidence "${EVIDENCE_FILE}" '
-        .workloads[$app].additionalCustomDomainCertificateIds as $certificates
-        | $evidence.customDomains.additional
-        | to_entries[]
-        | . as $domain
-        | "\($domain.value)\t\($certificates[$domain.key])"
-      ' "${CATALOG_FILE}")
+    done < <(jq -r '
+        .domainResolution.bindings[1:][]
+        | "\(.name)\t\(.certificateId)"
+      ' "${EVIDENCE_FILE}")
 
     azure_custom_domain="$(jq -er '
       (.properties.template.containers[0].env // [])
@@ -428,3 +450,5 @@ case "${OPERATION}" in
   apply) run_apply ;;
   verify) run_verify ;;
 esac
+
+jq -r '.domainResolution.skipped[] | "skippedDomain=\(.name)\t\(.reason)"' "${EVIDENCE_FILE}"

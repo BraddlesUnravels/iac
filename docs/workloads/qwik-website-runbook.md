@@ -78,12 +78,13 @@ reach an already-running revision until it restarts or a new release is deployed
 
 ## Custom domains
 
-The source repository supplies the primary hostname and any additional
-hostnames in the `customDomains` release-payload field. The IaC catalog owns the
-environment-scoped managed certificate IDs; additional hostnames map to
-`additionalCustomDomainCertificateIds` in array order. The contract enables
-custom-domain bindings; the release stack binds them with SNI. The primary
-hostname is injected as `AZURE_CUSTOM_DOMAIN`.
+The source repository supplies only a nonempty `customDomains` string array in
+its v2 release payload. IaC discovers ready, unexpired matching certificates in
+the approved environment; neither domains nor certificate IDs are configured
+in the IaC catalog. Unmatched domains are skipped and reported in the final
+deployment summary. No domains or zero usable matches fail deployment. The first
+successfully matched hostname becomes primary and is injected as
+`AZURE_CUSTOM_DOMAIN`; remaining matches become additional SNI bindings.
 
 DNS is managed manually. Verify the current Container App FQDN, environment
 static IP, certificate state, and DNS records before any change. Do not copy an

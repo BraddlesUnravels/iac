@@ -16,8 +16,10 @@ production paths.
 2. Workload foundation applied (`foundations/single-container-web/`) so the
    Container Apps environment, runtime pull identity, and ACR repository roles exist.
 3. Image published to the approved ACR repository as a full 40-character Git SHA tag.
-4. If custom domains are enabled, catalog hostnames + managed certificate resource
-   IDs must already exist; the stack re-binds them and does not invent DNS.
+4. The release workflow requires custom domains to be enabled and a nonempty
+   hostname array from the source repository. At least one hostname must match a
+   ready certificate in the approved environment; IaC discovers IDs from Azure.
+   The stack binds existing certificates and does not invent DNS.
 
 ## Resources
 
@@ -26,7 +28,7 @@ production paths.
 - User-assigned runtime identity for registry pull
 - Non-secret env from the workload contract
 - Secret env from Key Vault references (`secretRefs`), resolved at runtime by the runtime identity
-- `AZURE_CUSTOM_DOMAIN` injected for the catalog primary hostname when domains are enabled
+- `AZURE_CUSTOM_DOMAIN` injected for the first successfully matched hostname
 
 No database, Key Vault, or ACR control-plane resources are created here.
 
@@ -37,9 +39,12 @@ Rendered by `scripts/render-workload-parameters.mjs` from:
 - trusted environment catalog (`environments/production.json`)
 - workload contract
 - immutable image tag + digest evidence
+- verified `customDomains` release array and per-run Azure-discovered bindings
 
 Application repositories never supply subscription IDs, resource group IDs,
-certificate IDs, or secret values through this stack.
+certificate IDs, or secret values as deployment targets through this stack.
+Certificate IDs are discovered within the catalog-approved subscription,
+resource group, and Container Apps environment, not configured in this repository.
 
 ## Deploy path
 
@@ -59,8 +64,9 @@ Operator runbook:
 ## Notes
 
 - Prefer digest deployment after registry resolution; never deploy `latest`.
-- Custom domain hostnames live in the catalog; the contract only sets
-  `customDomain.enabled`.
+- Custom domain hostnames come from the release payload. The first successfully
+  matched domain is primary; unmatched domains are skipped and reported. No
+  domains or no matches fail the release. The contract sets `customDomain.enabled`.
 - Secret references (`secretRefs`) map env var names to Key Vault secret names. The
   secret names must exactly match the catalog `allowedSecretNames`, and the env var
   names must be on the stack's approved secret env list in `scripts/validate-contract.mjs`.

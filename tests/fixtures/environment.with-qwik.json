@@ -59,9 +59,7 @@
         "memory": [
           "0.5Gi"
         ]
-      },
-      "customDomainCertificateId": "/subscriptions/eb1b0038-3a72-459d-884c-ba2820dc53cc/resourceGroups/rg-platform-production/providers/Microsoft.App/managedEnvironments/acae-access-control-demo-production/managedCertificates/mc-aca-access-control-demo-placeholder",
-      "additionalCustomDomainCertificateIds": []
+      }
     },
     "qwik-website": {
       "resourceGroup": "rg-platform-production",
@@ -104,11 +102,7 @@
         "memory": [
           "0.5Gi"
         ]
-      },
-      "customDomainCertificateId": "/subscriptions/eb1b0038-3a72-459d-884c-ba2820dc53cc/resourceGroups/rg-platform-production/providers/Microsoft.App/managedEnvironments/acae-qwik-website-production/managedCertificates/mc-qwik-www-braddlesunravels-online",
-      "additionalCustomDomainCertificateIds": [
-        "/subscriptions/eb1b0038-3a72-459d-884c-ba2820dc53cc/resourceGroups/rg-platform-production/providers/Microsoft.App/managedEnvironments/acae-qwik-website-production/managedCertificates/mc-qwik-apex-braddlesunravels-online"
-      ]
+      }
     }
   }
 }

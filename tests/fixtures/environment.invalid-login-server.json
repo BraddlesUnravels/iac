@@ -59,9 +59,7 @@
         "memory": [
           "0.5Gi"
         ]
-      },
-      "customDomainCertificateId": "/subscriptions/eb1b0038-3a72-459d-884c-ba2820dc53cc/resourceGroups/rg-access-control-demo/providers/Microsoft.App/managedEnvironments/aca-access-control-demo/managedCertificates/example-certificate",
-      "additionalCustomDomainCertificateIds": []
+      }
     }
   }
 }

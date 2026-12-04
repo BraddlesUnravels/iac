@@ -11,14 +11,8 @@ const catalogPath = join(root, 'tests/fixtures/environment.with-qwik.json');
 const catalog = JSON.parse(await readFile(catalogPath, 'utf8'));
 const digest = `sha256:${'b'.repeat(64)}`;
 const customDomainsByApplication = {
-  'qwik-website': {
-    primary: 'www.braddlesunravels.online',
-    additional: ['braddlesunravels.online'],
-  },
-  'access-control-demo': {
-    primary: 'aca.braddlesunravels.online',
-    additional: [],
-  },
+  'qwik-website': ['www.braddlesunravels.online', 'braddlesunravels.online'],
+  'access-control-demo': ['aca.braddlesunravels.online'],
 };
 
 const setup = async (t, application, responses = {}) => {
@@ -26,30 +20,24 @@ const setup = async (t, application, responses = {}) => {
   t.after(() => rm(directory, { recursive: true, force: true }));
   const workload = catalog.workloads[application];
   const customDomains = customDomainsByApplication[application];
+  const certificateIds = customDomains.map((_, index) =>
+    `/subscriptions/${catalog.azure.subscriptionId}/resourceGroups/${workload.resourceGroup}` +
+    `/providers/Microsoft.App/managedEnvironments/${workload.containerAppsEnvironmentName}/managedCertificates/cert-${index}`,
+  );
   const image = `${catalog.azure.containerRegistryLoginServer}/${workload.containerRepository}@${digest}`;
   const app = {
     properties: {
       template: {
         containers: [{
           image,
-          env: [{ name: 'AZURE_CUSTOM_DOMAIN', value: customDomains.primary }],
+          env: [{ name: 'AZURE_CUSTOM_DOMAIN', value: customDomains[0] }],
         }],
       },
       configuration: {
         ingress: {
           fqdn: 'test.azurecontainerapps.io',
-          customDomains: [
-            {
-              name: customDomains.primary,
-              certificateResourceId: workload.customDomainCertificateId,
-            },
-            ...customDomains.additional.map((name, index) => ({
-              name,
-              certificateResourceId:
-                workload.additionalCustomDomainCertificateIds[index],
-            })),
-          ].map(({ name, certificateResourceId }) => ({
-            name, certificateId: certificateResourceId, bindingType: 'SniEnabled',
+          customDomains: customDomains.map((name, index) => ({
+            name, certificateId: certificateIds[index], bindingType: 'SniEnabled',
           })),
         },
       },
@@ -85,9 +73,14 @@ printf '%s\\n' "$*" >> "$MOCK_SLEEPS"
 `, { mode: 0o700 });
   const evidencePath = join(directory, 'evidence.json');
   await writeFile(evidencePath, JSON.stringify({
+    application,
     sourceCommitSha: 'a'.repeat(40),
     imageDigest: digest,
     customDomains,
+    domainResolution: {
+      bindings: customDomains.map((name, index) => ({ name, certificateId: certificateIds[index] })),
+      skipped: [],
+    },
   }));
   const callsPath = join(directory, 'calls.json');
   await writeFile(callsPath, '[]');
@@ -105,6 +98,7 @@ printf '%s\\n' "$*" >> "$MOCK_SLEEPS"
     application === 'qwik-website' ? 'workload.qwik-valid.json' : 'workload.valid.json');
   return {
     directory,
+    evidencePath,
     env,
     run: () => spawnSync('bash', [
       join(root, 'scripts/deploy-workload-release.sh'),
@@ -122,6 +116,8 @@ for (const application of ['qwik-website', 'access-control-demo']) {
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /health=ok/);
     const calls = await verifier.calls();
+    assert.ok(calls.every(({ url }) =>
+      new URL(url).hostname === customDomainsByApplication[application][0]));
     assert.deepEqual(calls.map(({ url }) => new URL(url).pathname),
       application === 'qwik-website' ? ['/health', '/', '/projects/access-control-demo'] : ['/api/health']);
     for (const { args } of calls) {
@@ -166,7 +162,7 @@ for (const [application, path, status, exitCode] of [
     const result = verifier.run();
     assert.equal(result.status, 1, result.stderr);
     assert.doesNotMatch(result.stdout, /health=ok/);
-    assert.ok(result.stderr.includes(`Live HTTP verification failed for https://${customDomainsByApplication[application].primary}${path}`));
+    assert.ok(result.stderr.includes(`Live HTTP verification failed for https://${customDomainsByApplication[application][0]}${path}`));
     assert.ok(result.stderr.includes(`last HTTP ${status}, curl exit ${exitCode}`));
     const calls = await verifier.calls();
     assert.equal(calls.filter(({ url }) => new URL(url).pathname === path).length, 30);
@@ -184,6 +180,43 @@ test('should reject a live image mismatch before making HTTP requests', async (t
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Live image .* does not equal/);
   assert.deepEqual(await verifier.calls(), []);
+});
+
+for (const index of [0, 1]) {
+  test(`should reject a mismatched live certificate at domain index ${index}`, async (t) => {
+    const verifier = await setup(t, 'qwik-website');
+    const app = JSON.parse(verifier.env.MOCK_APP);
+    app.properties.configuration.ingress.customDomains[index].certificateId = 'wrong-certificate';
+    verifier.env.MOCK_APP = JSON.stringify(app);
+    const result = verifier.run();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /certificate binding mismatch|additional domain binding missing or mismatched/);
+    assert.deepEqual(await verifier.calls(), []);
+  });
+}
+
+test('should compare live certificate resource IDs case-insensitively', async (t) => {
+  const verifier = await setup(t, 'qwik-website');
+  const app = JSON.parse(verifier.env.MOCK_APP);
+  for (const binding of app.properties.configuration.ingress.customDomains) {
+    binding.certificateId = binding.certificateId.toUpperCase();
+  }
+  verifier.env.MOCK_APP = JSON.stringify(app);
+  const result = verifier.run();
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('should verify the first matched hostname and report a skipped original primary', async (t) => {
+  const verifier = await setup(t, 'qwik-website');
+  const evidence = JSON.parse(await readFile(verifier.evidencePath, 'utf8'));
+  evidence.customDomains.unshift('missing.example.com');
+  evidence.domainResolution.skipped.push({ name: 'missing.example.com', reason: 'No matching certificate found' });
+  await writeFile(verifier.evidencePath, JSON.stringify(evidence));
+  const result = verifier.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /skippedDomain=missing.example.com/);
+  assert.ok((await verifier.calls()).every(({ url }) =>
+    new URL(url).hostname === customDomainsByApplication['qwik-website'][0]));
 });
 
 test('should stop at the shared deadline without waiting for all 30 attempts', async (t) => {

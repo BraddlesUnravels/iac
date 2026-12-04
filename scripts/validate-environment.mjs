@@ -109,45 +109,6 @@ export const validateEnvironment = async (catalog) => {
       errors.push(`${path}.containerRepository exceeds ACR repository name limits`);
     }
 
-    const certificatePrefix =
-      `/subscriptions/${catalog.azure.subscriptionId}` +
-      `/resourceGroups/${workload.resourceGroup}` +
-      '/providers/Microsoft.App/managedEnvironments/' +
-      `${workload.containerAppsEnvironmentName}/`;
-
-    const hasPrimaryCertificate = workload.customDomainCertificateId !== null;
-    const additionalCertificateIds =
-      workload.additionalCustomDomainCertificateIds ?? [];
-
-    if (
-      hasPrimaryCertificate &&
-      !workload.customDomainCertificateId
-        .toLowerCase()
-        .startsWith(certificatePrefix.toLowerCase())
-    ) {
-      errors.push(
-        `${path}.customDomainCertificateId must belong to the approved subscription, resource group, and Container Apps environment`,
-      );
-    }
-
-    if (additionalCertificateIds.length > 0 && !hasPrimaryCertificate) {
-      errors.push(
-        `${path}.additionalCustomDomainCertificateIds requires customDomainCertificateId`,
-      );
-    }
-
-    for (const [index, certificateId] of additionalCertificateIds.entries()) {
-      if (
-        !certificateId
-          .toLowerCase()
-          .startsWith(certificatePrefix.toLowerCase())
-      ) {
-        errors.push(
-          `${path}.additionalCustomDomainCertificateIds[${index}] must belong to the approved subscription, resource group, and Container Apps environment`,
-        );
-      }
-    }
-
     if (
       (workload.allowedSecretNames.length > 0 ||
         workload.migrationSecretNames.length > 0) &&

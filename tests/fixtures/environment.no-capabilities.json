@@ -51,9 +51,7 @@
         "memory": [
           "0.5Gi"
         ]
-      },
-      "customDomainCertificateId": null,
-      "additionalCustomDomainCertificateIds": []
+      }
     }
   }
 }

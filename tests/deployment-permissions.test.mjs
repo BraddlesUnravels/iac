@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { validateDeploymentPermissions } from '../scripts/validate-deployment-permissions.mjs';
@@ -55,4 +56,40 @@ test('should fail closed for missing, malformed, empty and incomplete permission
     assert.throws(() => validateDeploymentPermissions(response, 'what-if'));
   }
   assert.throws(() => validateDeploymentPermissions({ value: [planner] }, 'verify'), /Unsupported/);
+});
+
+test('should require both certificate reads only when custom domains are enabled', () => {
+  const certificateActions = [
+    'Microsoft.App/managedEnvironments/managedCertificates/read',
+    'Microsoft.App/managedEnvironments/certificates/read',
+  ];
+  for (const operation of ['preflight', 'what-if', 'apply']) {
+    for (const missing of certificateActions) {
+      const response = { value: [permission(['*'], [missing])] };
+      validateDeploymentPermissions(response, operation);
+      assert.throws(
+        () => validateDeploymentPermissions(response, operation, { customDomainsEnabled: true }),
+        (error) => error.message.includes(missing) && error.message.includes('foundation operator'),
+      );
+    }
+    validateDeploymentPermissions(
+      { value: [permission(['*/read']), planner, permission(['Microsoft.Resources/deployments/write', 'Microsoft.App/containerApps/write'])] },
+      operation,
+      { customDomainsEnabled: true },
+    );
+  }
+});
+
+test('should allow custom-domain apply with the workload foundation deployer role', async () => {
+  const bicep = await readFile(
+    new URL('../modules/role-assignment/workload-roles.bicep', import.meta.url), 'utf8',
+  );
+  const actionsBlock = bicep.match(/actions:\s*\[([\s\S]*?)\]/)?.[1];
+  assert.ok(actionsBlock, 'Workload role must define allowed actions');
+  const actions = [...actionsBlock.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  validateDeploymentPermissions(
+    { value: [permission(actions)] },
+    'apply',
+    { customDomainsEnabled: true },
+  );
 });
