@@ -44,10 +44,6 @@ test('should accept a workload without secrets or a custom domain', async () => 
 });
 
 const invalidCapabilityFixtures = [
-  [
-    'environment.domain-without-certificate.json',
-    /additionalCustomDomainCertificateIds requires customDomainCertificateId/,
-  ],
   ['environment.secrets-without-key-vault.json', /keyVaultName is required/],
 ];
 
@@ -59,14 +55,6 @@ for (const [fixture, messagePattern] of invalidCapabilityFixtures) {
     assert.match(result.errors.join('\n'), messagePattern);
   });
 }
-
-test('should accept certificate slots without catalog hostnames', async () => {
-  const result = await validateEnvironment(
-    await readFixture('environment.certificate-without-domain.json'),
-  );
-
-  assert.equal(result.valid, true, result.errors.join('\n'));
-});
 
 test('should accept the production catalog that includes qwik-website', async () => {
   const result = await validateEnvironment(

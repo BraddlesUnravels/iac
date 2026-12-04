@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { validateContract } from './validate-contract.mjs';
 import { loadAndValidateEnvironment } from './validate-environment.mjs';
 import { verifyImage } from './verify-image.mjs';
+import { validateResolvedCustomDomains } from './validate-custom-domains.mjs';
 
 const ALLOWED_OPERATIONS = new Set(['what-if', 'apply']);
 
@@ -17,20 +18,17 @@ export const renderWorkloadParameters = ({
 }) => {
   const workload = catalog.workloads[contract.application];
 
-  const customDomainEnabled = contract.customDomain.enabled === true;
-  const customDomains = customDomainEnabled
-    ? evidence.customDomains
-    : { primary: null, additional: [] };
-  const customDomainName = customDomains.primary ?? '';
-  const customDomainCertificateId = customDomainEnabled
-    ? workload.customDomainCertificateId
-    : '';
-  const additionalCustomDomains = customDomainEnabled
-    ? customDomains.additional.map((name, index) => ({
-        name,
-        certificateId: workload.additionalCustomDomainCertificateIds[index],
-      }))
-    : [];
+  const domainResult = validateResolvedCustomDomains({
+    evidence: { ...evidence, application: contract.application },
+    catalog,
+    enabled: contract.customDomain.enabled,
+  });
+  if (!domainResult.valid) {
+    throw new Error(`Custom-domain validation failed:\n${domainResult.errors.join('\n')}`);
+  }
+  const [primaryDomain, ...additionalCustomDomains] = evidence.domainResolution.bindings;
+  const customDomainName = primaryDomain.name;
+  const customDomainCertificateId = primaryDomain.certificateId;
 
   const secretRefEntries = Object.entries(contract.secretRefs ?? {});
   const secretNames = [...new Set(secretRefEntries.map(([, name]) => name))];

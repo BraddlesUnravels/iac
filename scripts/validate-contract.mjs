@@ -299,12 +299,6 @@ export const validateContract = async (
     errors.push('Minimum replicas must not exceed maximum replicas');
   }
 
-  const catalogHasCustomDomain = workload.customDomainCertificateId !== null;
-
-  if (contract.customDomain.enabled !== catalogHasCustomDomain) {
-    errors.push('Custom-domain intent does not match the environment catalog');
-  }
-
   return { valid: errors.length === 0, errors };
 };
 

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 import { loadAndValidateEnvironment } from './validate-environment.mjs';
+import { validateCustomDomains } from './validate-custom-domains.mjs';
 
 const REQUIRED_PAYLOAD_KEYS = [
   'schemaVersion',
@@ -24,15 +25,12 @@ const REQUIRED_RELEASE_KEYS = [
   'imageDigest',
 ];
 const ALLOWED_RELEASE_KEYS = new Set([...REQUIRED_RELEASE_KEYS, 'sourceRunId']);
-const ALLOWED_CUSTOM_DOMAIN_KEYS = new Set(['primary', 'additional']);
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const digestPattern = /^sha256:[0-9a-f]{64}$/;
 const releaseTagPattern = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
 const positiveDecimalPattern = /^[1-9][0-9]*$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const hostnamePattern =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))+$/i;
 const isPlainObject = (value) =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -99,23 +97,6 @@ export const verifyRelease = async ({
       if (!(key in releasePayload)) {
         errors.push(`Missing release field: ${key}`);
       }
-    }
-  }
-
-  if (!isPlainObject(customDomains)) {
-    errors.push('customDomains must be an object');
-  } else {
-    for (const key of Object.keys(customDomains)) {
-      if (!ALLOWED_CUSTOM_DOMAIN_KEYS.has(key)) {
-        errors.push(`Unexpected customDomains field: ${key}`);
-      }
-    }
-
-    if (!('primary' in customDomains)) {
-      errors.push('customDomains.primary is required');
-    }
-    if (!('additional' in customDomains)) {
-      errors.push('customDomains.additional is required');
     }
   }
 
@@ -186,37 +167,8 @@ export const verifyRelease = async ({
     }
   }
 
-  const additionalDomains = customDomains.additional;
-  rejectField(
-    errors,
-    customDomains.primary !== null &&
-      (typeof customDomains.primary !== 'string' ||
-        !hostnamePattern.test(customDomains.primary)),
-    'customDomains.primary must be null or a valid hostname',
-  );
-  rejectField(
-    errors,
-    !Array.isArray(additionalDomains) ||
-      additionalDomains.some(
-        (domain) =>
-          typeof domain !== 'string' || !hostnamePattern.test(domain),
-      ),
-    'customDomains.additional must contain valid hostnames',
-  );
-  if (
-    typeof customDomains.primary === 'string' &&
-    Array.isArray(additionalDomains)
-  ) {
-    const domainNames = new Set([customDomains.primary.toLowerCase()]);
-    for (const domain of additionalDomains) {
-      if (typeof domain !== 'string' || !hostnamePattern.test(domain)) {
-        continue;
-      }
-      if (domainNames.has(domain.toLowerCase())) {
-        errors.push('customDomains contains duplicate hostnames');
-      }
-      domainNames.add(domain.toLowerCase());
-    }
+  if (errors.length > 0) {
+    return { valid: false, errors };
   }
 
   const workload = Object.hasOwn(catalog.workloads, payload.application)
@@ -252,31 +204,13 @@ export const verifyRelease = async ({
     );
   }
 
-  const catalogHasPrimaryCertificate =
-    workload.customDomainCertificateId !== null;
-  if (
-    (typeof customDomains.primary === 'string') !==
-    catalogHasPrimaryCertificate
-  ) {
-    errors.push(
-      'customDomains.primary must be set exactly when a primary custom-domain certificate is configured',
-    );
-  }
-  if (
-    customDomains.primary === null &&
-    (Array.isArray(additionalDomains) && additionalDomains.length > 0)
-  ) {
-    errors.push('customDomains.additional requires customDomains.primary');
-  }
-  if (
-    Array.isArray(additionalDomains) &&
-    additionalDomains.length !==
-      workload.additionalCustomDomainCertificateIds.length
-  ) {
-    errors.push(
-      `customDomains.additional must contain ${workload.additionalCustomDomainCertificateIds.length} hostname(s) to match the configured additional certificate slots`,
-    );
-  }
+  errors.push(
+    ...validateCustomDomains({
+      customDomains,
+      catalog,
+      application: payload.application,
+    }).errors,
+  );
 
   if (errors.length > 0) {
     return { valid: false, errors };
@@ -415,10 +349,7 @@ export const verifyRelease = async ({
       'sourceRunId' in releasePayload
         ? String(releasePayload.sourceRunId)
         : undefined,
-    customDomains: {
-      primary: customDomains.primary,
-      additional: additionalDomains,
-    },
+    customDomains,
     releaseIdentityKey: `${payload.application}:${releasePayload.releaseId}:${releasePayload.sourceCommitSha}:${releasePayload.imageDigest}:${JSON.stringify(customDomains)}`,
     iacRepository: iacRepository ?? null,
     iacRepositoryId: iacRepositoryId ?? null,

@@ -38,7 +38,7 @@ single-container-web-release-v2
 
 `client_payload.application` is required and must match a catalog workload key.
 The payload uses `schemaVersion: 2`; release metadata is grouped under `release`
-to leave room for repository-owner supplied custom domains:
+to leave room for repository-owner supplied domain names:
 
 ```json
 {
@@ -55,19 +55,39 @@ to leave room for repository-owner supplied custom domains:
     "imageDigest": "sha256:<64-character-digest>",
     "sourceRunId": "99"
   },
-  "customDomains": {
-    "primary": "www.example.com",
-    "additional": ["example.com"]
-  }
+  "customDomains": ["bradleylaskey.com.au", "www.bradleylaskey.com.au"]
 }
 ```
 
-Set `customDomains.primary` to `null` and `additional` to `[]` for workloads
-without custom domains. The IaC catalog retains certificate resource IDs only:
-the primary hostname uses `customDomainCertificateId`, and additional hostnames
-use `additionalCustomDomainCertificateIds` in matching array order. Hostnames
-are validated and checked against the configured certificate slots before
-deployment.
+`customDomains` is a required, nonempty string array of distinct valid hostnames.
+Application repositories supply names only, never certificate IDs. Neither
+domain names nor certificate IDs are configured in the IaC catalog.
+
+Preflight discovers managed and uploaded certificates in the workload's
+catalog-approved subscription, resource group, and Container Apps environment.
+Only ready, unexpired certificates covering a requested hostname can be selected.
+The first successfully matched domain becomes primary, preserving input order;
+remaining matches become additional SNI bindings. If several usable certificates
+cover a domain, the lexicographically first resource ID is chosen for stability.
+A wildcard or SAN certificate can serve multiple domains.
+
+Domains without usable matching certificates are skipped, with their names and
+reasons reported in logs and the final GitHub Actions deployment summary. A
+missing/empty domain array fails with no domains provided; zero usable matches
+fails with no domains matching Azure certificate IDs. This release workflow
+requires custom domains to be enabled in the workload contract. Azure API,
+permission failures, or malformed certificate metadata block deployment; they
+are not treated as missing matches.
+
+Resolved bindings exist only in per-run release evidence, not repository
+configuration. What-if and protected apply rediscover certificates and require
+the selected bindings to match the plan. If availability changes the selected
+bindings, start a new plan rather than silently changing the approved deployment.
+Live verification uses the exact bindings applied. IaC does not create, import,
+store certificate material, or manage DNS; certificate issuance and DNS validation
+must already be complete.
+Hostname checks accept both bare DNS names and Azure's `CN=`-prefixed certificate
+subjects and alternative names.
 
 Legacy aliases still accepted:
 
@@ -105,9 +125,9 @@ Optional: `SOURCE_GITHUB_TOKEN` when the source repository is private.
 - Policies are **application-aware** (required plain env, allowed secret env names).
 - `secretRefs` map env var → Key Vault secret **name** only.
 - Secret values never pass through GitHub Actions, dispatch payloads, or Bicep parameters.
-- Source repositories supply `customDomains` in the release payload.
-- `AZURE_CUSTOM_DOMAIN` is injected from the verified primary payload hostname.
-- The IaC catalog owns the environment-scoped certificate resource IDs.
+- Source repositories supply only `customDomains`; certificate IDs are discovered.
+- `AZURE_CUSTOM_DOMAIN` and the verified HTTP URL use the first matched hostname.
+- IaC validates certificate scope and readiness; it does not issue certificates.
 
 ## Operator foundation (privileged)
 
@@ -139,12 +159,20 @@ Then:
 
 1. Record new UAMI client IDs into GitHub variables.
 2. Grant runtime identity secret-scoped `Key Vault Secrets User` on each allowed secret.
-3. Issue managed certificates on the **new** ACA environment; update catalog cert IDs.
+3. Issue certificates on the **new** ACA environment; configure only the domain
+   names in the source repository's release payload. IaC discovers matching IDs.
 4. Publish a release (tag or manual main); approve IaC production if required.
 5. Cut DNS only after default FQDN health and SNI bindings succeed.
 
 ## Safety rails
 
+- Certificate lookups require both
+  `Microsoft.App/managedEnvironments/managedCertificates/read` and
+  `Microsoft.App/managedEnvironments/certificates/read`. The planner's Reader
+  assignment covers these; the workload deployer custom role grants them
+  explicitly, without certificate writes. Existing installations must have a
+  foundation operator reapply the workload foundation to update that role before
+  deploying custom domains. Permission preflight checks both reads before lookup.
 - Workload what-if must never Create/Modify/Delete ACR or Key Vault.
 - Planner/deployer must not hold standing RG Contributor.
 - Do not delete `rg-platform-production` or the shared vault during workload teardown.

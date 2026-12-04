@@ -186,8 +186,6 @@
         "publisherIdentityName",
         "plannerIdentityName",
         "deployerIdentityName",
-        "customDomainCertificateId",
-        "additionalCustomDomainCertificateIds",
         "allowedSecretNames",
         "migrationSecretNames",
         "externalEnvironmentVariables",
@@ -247,26 +245,6 @@
         },
         "deployerIdentityName": {
           "$ref": "#/$defs/identityName"
-        },
-        "customDomainCertificateId": {
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\\.App/managedEnvironments/[^/]+/(?:managedCertificates|certificates)/[^/]+$"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "additionalCustomDomainCertificateIds": {
-          "type": "array",
-          "default": [],
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "pattern": "^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\\.App/managedEnvironments/[^/]+/(?:managedCertificates|certificates)/[^/]+$"
-          }
         },
         "allowedSecretNames": {
           "type": "array",
