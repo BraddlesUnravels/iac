@@ -27,19 +27,33 @@
       "publisherIdentityName": "id-static-site-publisher",
       "plannerIdentityName": "id-static-site-planner",
       "deployerIdentityName": "id-static-site-deployer",
-      "customDomainName": null,
-      "certificateResourceId": null,
       "allowedSecretNames": [],
       "migrationSecretNames": [],
       "externalEnvironmentVariables": [],
       "bounds": {
-        "targetPorts": [3000],
-        "minReplicas": { "minimum": 0, "maximum": 1 },
-        "maxReplicas": { "minimum": 1, "maximum": 2 },
-        "healthProbePaths": ["/health"],
-        "cpu": ["0.25"],
-        "memory": ["0.5Gi"]
-      }
+        "targetPorts": [
+          3000
+        ],
+        "minReplicas": {
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maxReplicas": {
+          "minimum": 1,
+          "maximum": 2
+        },
+        "healthProbePaths": [
+          "/health"
+        ],
+        "cpu": [
+          "0.25"
+        ],
+        "memory": [
+          "0.5Gi"
+        ]
+      },
+      "customDomainCertificateId": null,
+      "additionalCustomDomainCertificateIds": []
     }
   }
 }

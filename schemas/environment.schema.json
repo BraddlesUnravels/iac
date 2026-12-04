@@ -186,8 +186,8 @@
         "publisherIdentityName",
         "plannerIdentityName",
         "deployerIdentityName",
-        "customDomainName",
-        "certificateResourceId",
+        "customDomainCertificateId",
+        "additionalCustomDomainCertificateIds",
         "allowedSecretNames",
         "migrationSecretNames",
         "externalEnvironmentVariables",
@@ -248,18 +248,7 @@
         "deployerIdentityName": {
           "$ref": "#/$defs/identityName"
         },
-        "customDomainName": {
-          "anyOf": [
-            {
-              "type": "string",
-              "format": "hostname"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "certificateResourceId": {
+        "customDomainCertificateId": {
           "anyOf": [
             {
               "type": "string",
@@ -270,24 +259,13 @@
             }
           ]
         },
-        "additionalCustomDomains": {
+        "additionalCustomDomainCertificateIds": {
           "type": "array",
           "default": [],
           "uniqueItems": true,
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["name", "certificateResourceId"],
-            "properties": {
-              "name": {
-                "type": "string",
-                "format": "hostname"
-              },
-              "certificateResourceId": {
-                "type": "string",
-                "pattern": "^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\\.App/managedEnvironments/[^/]+/(?:managedCertificates|certificates)/[^/]+$"
-              }
-            }
+            "type": "string",
+            "pattern": "^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+/providers/Microsoft\\.App/managedEnvironments/[^/]+/(?:managedCertificates|certificates)/[^/]+$"
           }
         },
         "allowedSecretNames": {

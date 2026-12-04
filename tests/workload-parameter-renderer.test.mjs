@@ -11,6 +11,10 @@ const evidence = {
   sourceCommitSha: 'a'.repeat(40),
   releaseId: 1,
   imageDigest: `sha256:${'b'.repeat(64)}`,
+  customDomains: {
+    primary: 'www.braddlesunravels.online',
+    additional: ['braddlesunravels.online'],
+  },
 };
 
 test('should render Key Vault secret references for qwik secret env vars', async () => {
@@ -36,6 +40,14 @@ test('should render Key Vault secret references for qwik secret env vars', async
       ({ name }) => name !== 'ACA_GENERAL_ACCESS_CODE',
     ),
   );
+  assert.equal(parameters.customDomainName.value, 'www.braddlesunravels.online');
+  assert.deepEqual(parameters.additionalCustomDomains.value, [
+    {
+      name: 'braddlesunravels.online',
+      certificateId:
+        '/subscriptions/eb1b0038-3a72-459d-884c-ba2820dc53cc/resourceGroups/rg-platform-production/providers/Microsoft.App/managedEnvironments/acae-qwik-website-production/managedCertificates/mc-qwik-apex-braddlesunravels-online',
+    },
+  ]);
 });
 
 test('should render empty secret parameters when a workload has no secret refs', async () => {

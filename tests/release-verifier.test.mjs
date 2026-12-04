@@ -15,17 +15,23 @@ const digest =
   'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 const validPayload = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   application: 'qwik-website',
   environment: 'production',
   sourceRepository: 'BraddlesUnravels/qwik-website',
   sourceRepositoryId: '1367173842',
-  releaseId: '42',
-  releaseTag: 'v1.0.0',
-  sourceCommitSha: sourceSha,
-  imageTag: `acriacvalidation001.azurecr.io/qwik-website:${sourceSha}`,
-  imageDigest: digest,
-  sourceRunId: '99',
+  release: {
+    releaseId: '42',
+    releaseTag: 'v1.0.0',
+    sourceCommitSha: sourceSha,
+    imageTag: `acriacvalidation001.azurecr.io/qwik-website:${sourceSha}`,
+    imageDigest: digest,
+    sourceRunId: '99',
+  },
+  customDomains: {
+    primary: 'www.braddlesunravels.online',
+    additional: ['braddlesunravels.online'],
+  },
 };
 
 const createGithubClient = (overrides = {}) => {
@@ -73,6 +79,24 @@ test('should accept a verified stable release payload', async () => {
   assert.equal(result.valid, true, result.errors.join('\n'));
   assert.equal(result.evidence.sourceCommitSha, sourceSha);
   assert.equal(result.evidence.releaseId, '42');
+  assert.deepEqual(result.evidence.customDomains, validPayload.customDomains);
+});
+
+test('should accept empty custom domains when no certificates are configured', async () => {
+  const noDomainCatalog = structuredClone(catalog);
+  const qwikWorkload = noDomainCatalog.workloads['qwik-website'];
+  qwikWorkload.customDomainCertificateId = null;
+  qwikWorkload.additionalCustomDomainCertificateIds = [];
+  const result = await verifyRelease({
+    payload: {
+      ...validPayload,
+      customDomains: { primary: null, additional: [] },
+    },
+    catalog: noDomainCatalog,
+    githubClient: createGithubClient(),
+  });
+
+  assert.equal(result.valid, true, result.errors.join('\n'));
 });
 
 test('should reject forged repository id even when slug matches', async () => {
@@ -127,9 +151,10 @@ test('should reject extra payload properties', async () => {
 });
 
 test('should accept payload without optional sourceRunId', async () => {
-  const { sourceRunId: _ignored, ...payloadWithoutRunId } = validPayload;
+  const { sourceRunId: _ignored, ...releaseWithoutRunId } =
+    validPayload.release;
   const result = await verifyRelease({
-    payload: payloadWithoutRunId,
+    payload: { ...validPayload, release: releaseWithoutRunId },
     catalog,
     githubClient: createGithubClient(),
   });
@@ -155,8 +180,11 @@ test('should treat GitHub API failures as deployment blockers', async () => {
 test('should accept a verified main-channel payload', async () => {
   const payload = {
     ...validPayload,
-    releaseId: '99',
-    releaseTag: 'main',
+    release: {
+      ...validPayload.release,
+      releaseId: '99',
+      releaseTag: 'main',
+    },
   };
 
   const result = await verifyRelease({
@@ -185,8 +213,11 @@ test('should accept a verified main-channel payload', async () => {
 test('should reject main-channel payload when HEAD does not match source commit', async () => {
   const payload = {
     ...validPayload,
-    releaseId: '99',
-    releaseTag: 'main',
+    release: {
+      ...validPayload.release,
+      releaseId: '99',
+      releaseTag: 'main',
+    },
   };
 
   const result = await verifyRelease({
@@ -214,4 +245,45 @@ test('should reject main-channel payload when HEAD does not match source commit'
 
   assert.equal(result.valid, false);
   assert.match(result.errors.join('\n'), /main HEAD commit does not match/);
+});
+
+test('should reject a hostname that does not match the configured certificate slots', async () => {
+  const result = await verifyRelease({
+    payload: {
+      ...validPayload,
+      customDomains: { primary: 'www.braddlesunravels.online', additional: [] },
+    },
+    catalog,
+    githubClient: createGithubClient(),
+  });
+
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join('\n'), /must contain 1 hostname/);
+});
+
+test('should reject invalid and duplicate custom hostnames', async () => {
+  const invalid = await verifyRelease({
+    payload: {
+      ...validPayload,
+      customDomains: { primary: 'https://example.com', additional: ['example.com'] },
+    },
+    catalog,
+    githubClient: createGithubClient(),
+  });
+  assert.equal(invalid.valid, false);
+  assert.match(invalid.errors.join('\n'), /primary must be null or a valid hostname/);
+
+  const duplicate = await verifyRelease({
+    payload: {
+      ...validPayload,
+      customDomains: {
+        primary: 'www.example.com',
+        additional: ['WWW.EXAMPLE.COM'],
+      },
+    },
+    catalog,
+    githubClient: createGithubClient(),
+  });
+  assert.equal(duplicate.valid, false);
+  assert.match(duplicate.errors.join('\n'), /duplicate hostnames/);
 });

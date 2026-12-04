@@ -33,19 +33,52 @@ Current consumers:
 ### Preferred dispatch type
 
 ```text
-single-container-web-release-v1
+single-container-web-release-v2
 ```
 
 `client_payload.application` is required and must match a catalog workload key.
+The payload uses `schemaVersion: 2`; release metadata is grouped under `release`
+to leave room for repository-owner supplied custom domains:
+
+```json
+{
+  "schemaVersion": 2,
+  "application": "qwik-website",
+  "environment": "production",
+  "sourceRepository": "BraddlesUnravels/qwik-website",
+  "sourceRepositoryId": "1367173842",
+  "release": {
+    "releaseId": "42",
+    "releaseTag": "v1.0.0",
+    "sourceCommitSha": "<40-character-sha>",
+    "imageTag": "braddlesunravelsacr.azurecr.io/qwik-website:<40-character-sha>",
+    "imageDigest": "sha256:<64-character-digest>",
+    "sourceRunId": "99"
+  },
+  "customDomains": {
+    "primary": "www.example.com",
+    "additional": ["example.com"]
+  }
+}
+```
+
+Set `customDomains.primary` to `null` and `additional` to `[]` for workloads
+without custom domains. The IaC catalog retains certificate resource IDs only:
+the primary hostname uses `customDomainCertificateId`, and additional hostnames
+use `additionalCustomDomainCertificateIds` in matching array order. Hostnames
+are validated and checked against the configured certificate slots before
+deployment.
 
 Legacy aliases still accepted:
 
 - `qwik-website-release-v1`
 - `access-control-demo-release-v1`
 
+Legacy event names still require the schema-version-2 payload above.
+
 ### Source triggers (application repos)
 
-| Trigger | When | `releaseTag` in payload |
+| Trigger | When | `release.releaseTag` in payload |
 | --- | --- | --- |
 | Version tag / published release `vX.Y.Z` | Normal audited release | `vX.Y.Z` |
 | `workflow_dispatch` on `main` | Operator hotfix / replay | `main` |
@@ -72,7 +105,9 @@ Optional: `SOURCE_GITHUB_TOKEN` when the source repository is private.
 - Policies are **application-aware** (required plain env, allowed secret env names).
 - `secretRefs` map env var → Key Vault secret **name** only.
 - Secret values never pass through GitHub Actions, dispatch payloads, or Bicep parameters.
-- `AZURE_CUSTOM_DOMAIN` is infrastructure-owned and injected from the catalog.
+- Source repositories supply `customDomains` in the release payload.
+- `AZURE_CUSTOM_DOMAIN` is injected from the verified primary payload hostname.
+- The IaC catalog owns the environment-scoped certificate resource IDs.
 
 ## Operator foundation (privileged)
 

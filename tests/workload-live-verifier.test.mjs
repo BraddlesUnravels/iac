@@ -10,26 +10,44 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const catalogPath = join(root, 'tests/fixtures/environment.with-qwik.json');
 const catalog = JSON.parse(await readFile(catalogPath, 'utf8'));
 const digest = `sha256:${'b'.repeat(64)}`;
+const customDomainsByApplication = {
+  'qwik-website': {
+    primary: 'www.braddlesunravels.online',
+    additional: ['braddlesunravels.online'],
+  },
+  'access-control-demo': {
+    primary: 'aca.braddlesunravels.online',
+    additional: [],
+  },
+};
 
 const setup = async (t, application, responses = {}) => {
   const directory = await mkdtemp(join(tmpdir(), 'live-verifier-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const workload = catalog.workloads[application];
+  const customDomains = customDomainsByApplication[application];
   const image = `${catalog.azure.containerRegistryLoginServer}/${workload.containerRepository}@${digest}`;
   const app = {
     properties: {
       template: {
         containers: [{
           image,
-          env: [{ name: 'AZURE_CUSTOM_DOMAIN', value: workload.customDomainName }],
+          env: [{ name: 'AZURE_CUSTOM_DOMAIN', value: customDomains.primary }],
         }],
       },
       configuration: {
         ingress: {
           fqdn: 'test.azurecontainerapps.io',
           customDomains: [
-            { name: workload.customDomainName, certificateResourceId: workload.certificateResourceId },
-            ...(workload.additionalCustomDomains ?? []),
+            {
+              name: customDomains.primary,
+              certificateResourceId: workload.customDomainCertificateId,
+            },
+            ...customDomains.additional.map((name, index) => ({
+              name,
+              certificateResourceId:
+                workload.additionalCustomDomainCertificateIds[index],
+            })),
           ].map(({ name, certificateResourceId }) => ({
             name, certificateId: certificateResourceId, bindingType: 'SniEnabled',
           })),
@@ -69,6 +87,7 @@ printf '%s\\n' "$*" >> "$MOCK_SLEEPS"
   await writeFile(evidencePath, JSON.stringify({
     sourceCommitSha: 'a'.repeat(40),
     imageDigest: digest,
+    customDomains,
   }));
   const callsPath = join(directory, 'calls.json');
   await writeFile(callsPath, '[]');
@@ -147,7 +166,7 @@ for (const [application, path, status, exitCode] of [
     const result = verifier.run();
     assert.equal(result.status, 1, result.stderr);
     assert.doesNotMatch(result.stdout, /health=ok/);
-    assert.ok(result.stderr.includes(`Live HTTP verification failed for https://${catalog.workloads[application].customDomainName}${path}`));
+    assert.ok(result.stderr.includes(`Live HTTP verification failed for https://${customDomainsByApplication[application].primary}${path}`));
     assert.ok(result.stderr.includes(`last HTTP ${status}, curl exit ${exitCode}`));
     const calls = await verifier.calls();
     assert.equal(calls.filter(({ url }) => new URL(url).pathname === path).length, 30);

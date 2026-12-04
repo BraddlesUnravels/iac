@@ -5,34 +5,34 @@ import { fileURLToPath } from 'node:url';
 
 import { loadAndValidateEnvironment } from './validate-environment.mjs';
 
-// GitHub repository_dispatch client_payload allows at most 10 top-level properties.
-// Keep the deploy-critical identity fields required; sourceRunId is optional audit metadata.
 const REQUIRED_PAYLOAD_KEYS = [
   'schemaVersion',
   'application',
   'environment',
   'sourceRepository',
   'sourceRepositoryId',
+  'release',
+  'customDomains',
+];
+
+const ALLOWED_PAYLOAD_KEYS = new Set(REQUIRED_PAYLOAD_KEYS);
+const REQUIRED_RELEASE_KEYS = [
   'releaseId',
   'releaseTag',
   'sourceCommitSha',
   'imageTag',
   'imageDigest',
 ];
-
-const OPTIONAL_PAYLOAD_KEYS = ['sourceRunId'];
-const ALLOWED_PAYLOAD_KEYS = new Set([
-  ...REQUIRED_PAYLOAD_KEYS,
-  ...OPTIONAL_PAYLOAD_KEYS,
-]);
+const ALLOWED_RELEASE_KEYS = new Set([...REQUIRED_RELEASE_KEYS, 'sourceRunId']);
+const ALLOWED_CUSTOM_DOMAIN_KEYS = new Set(['primary', 'additional']);
 
 const shaPattern = /^[0-9a-f]{40}$/;
 const digestPattern = /^sha256:[0-9a-f]{64}$/;
 const releaseTagPattern = /^v[0-9]+\.[0-9]+\.[0-9]+$/;
 const positiveDecimalPattern = /^[1-9][0-9]*$/;
 const repositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const unsafePattern = /[<>`$\\]|https?:\/\//i;
-
+const hostnamePattern =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))+$/i;
 const isPlainObject = (value) =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -83,11 +83,47 @@ export const verifyRelease = async ({
     }
   }
 
+  const releasePayload = payload.release;
+  const customDomains = payload.customDomains;
+
+  if (!isPlainObject(releasePayload)) {
+    errors.push('release must be an object');
+  } else {
+    for (const key of Object.keys(releasePayload)) {
+      if (!ALLOWED_RELEASE_KEYS.has(key)) {
+        errors.push(`Unexpected release field: ${key}`);
+      }
+    }
+
+    for (const key of REQUIRED_RELEASE_KEYS) {
+      if (!(key in releasePayload)) {
+        errors.push(`Missing release field: ${key}`);
+      }
+    }
+  }
+
+  if (!isPlainObject(customDomains)) {
+    errors.push('customDomains must be an object');
+  } else {
+    for (const key of Object.keys(customDomains)) {
+      if (!ALLOWED_CUSTOM_DOMAIN_KEYS.has(key)) {
+        errors.push(`Unexpected customDomains field: ${key}`);
+      }
+    }
+
+    if (!('primary' in customDomains)) {
+      errors.push('customDomains.primary is required');
+    }
+    if (!('additional' in customDomains)) {
+      errors.push('customDomains.additional is required');
+    }
+  }
+
   if (errors.length > 0) {
     return { valid: false, errors };
   }
 
-  rejectField(errors, payload.schemaVersion !== 1, 'schemaVersion must equal 1');
+  rejectField(errors, payload.schemaVersion !== 2, 'schemaVersion must equal 2');
   rejectField(
     errors,
     typeof payload.application !== 'string' || !payload.application,
@@ -111,50 +147,81 @@ export const verifyRelease = async ({
   );
   rejectField(
     errors,
-    !positiveDecimalPattern.test(String(payload.releaseId)),
-    'releaseId must be a positive decimal string',
+    !positiveDecimalPattern.test(String(releasePayload.releaseId)),
+    'release.releaseId must be a positive decimal string',
   );
-  if ('sourceRunId' in payload) {
+  if ('sourceRunId' in releasePayload) {
     rejectField(
       errors,
-      !positiveDecimalPattern.test(String(payload.sourceRunId)),
-      'sourceRunId must be a positive decimal string',
+      !positiveDecimalPattern.test(String(releasePayload.sourceRunId)),
+      'release.sourceRunId must be a positive decimal string',
     );
   }
-  const isMainChannel = payload.releaseTag === 'main';
+  const isMainChannel = releasePayload.releaseTag === 'main';
   rejectField(
     errors,
-    !(releaseTagPattern.test(payload.releaseTag) || isMainChannel),
-    'releaseTag must match vMAJOR.MINOR.PATCH or equal main',
+    !(releaseTagPattern.test(releasePayload.releaseTag) || isMainChannel),
+    'release.releaseTag must match vMAJOR.MINOR.PATCH or equal main',
   );
   rejectField(
     errors,
-    !shaPattern.test(payload.sourceCommitSha),
-    'sourceCommitSha must be 40 lowercase hex characters',
+    !shaPattern.test(releasePayload.sourceCommitSha),
+    'release.sourceCommitSha must be 40 lowercase hex characters',
   );
   rejectField(
     errors,
-    !digestPattern.test(payload.imageDigest),
-    'imageDigest must be a lowercase sha256 digest',
+    !digestPattern.test(releasePayload.imageDigest),
+    'release.imageDigest must be a lowercase sha256 digest',
   );
   rejectField(
     errors,
-    typeof payload.imageTag !== 'string' || payload.imageTag.length === 0,
-    'imageTag must be a non-empty string',
+    typeof releasePayload.imageTag !== 'string' ||
+      releasePayload.imageTag.length === 0,
+    'release.imageTag must be a non-empty string',
   );
 
-  for (const [key, value] of Object.entries(payload)) {
-    if (typeof value === 'string' && unsafePattern.test(value) && key !== 'imageTag') {
-      // imageTag contains registry host; still reject shell-like content
-      if (/[<>`$\\]/.test(value)) {
-        errors.push(`Payload field ${key} contains unsafe characters`);
-      }
-    } else if (typeof value === 'string' && /[<>`$\\]/.test(value)) {
-      errors.push(`Payload field ${key} contains unsafe characters`);
+  for (const [key, value] of Object.entries(releasePayload)) {
+    if (typeof value === 'string' && /[<>`$\\]/.test(value)) {
+      errors.push(`release.${key} contains unsafe characters`);
     }
   }
 
-  const workload = catalog.workloads[payload.application];
+  const additionalDomains = customDomains.additional;
+  rejectField(
+    errors,
+    customDomains.primary !== null &&
+      (typeof customDomains.primary !== 'string' ||
+        !hostnamePattern.test(customDomains.primary)),
+    'customDomains.primary must be null or a valid hostname',
+  );
+  rejectField(
+    errors,
+    !Array.isArray(additionalDomains) ||
+      additionalDomains.some(
+        (domain) =>
+          typeof domain !== 'string' || !hostnamePattern.test(domain),
+      ),
+    'customDomains.additional must contain valid hostnames',
+  );
+  if (
+    typeof customDomains.primary === 'string' &&
+    Array.isArray(additionalDomains)
+  ) {
+    const domainNames = new Set([customDomains.primary.toLowerCase()]);
+    for (const domain of additionalDomains) {
+      if (typeof domain !== 'string' || !hostnamePattern.test(domain)) {
+        continue;
+      }
+      if (domainNames.has(domain.toLowerCase())) {
+        errors.push('customDomains contains duplicate hostnames');
+      }
+      domainNames.add(domain.toLowerCase());
+    }
+  }
+
+  const workload = Object.hasOwn(catalog.workloads, payload.application)
+    ? catalog.workloads[payload.application]
+    : undefined;
 
   if (!workload) {
     errors.push(`Unknown application: ${payload.application}`);
@@ -177,11 +244,37 @@ export const verifyRelease = async ({
 
   const expectedImagePrefix = `${catalog.azure.containerRegistryLoginServer}/${workload.containerRepository}:`;
   if (
-    payload.imageTag !==
-    `${expectedImagePrefix}${payload.sourceCommitSha}`
+    releasePayload.imageTag !==
+    `${expectedImagePrefix}${releasePayload.sourceCommitSha}`
   ) {
     errors.push(
-      `imageTag must equal ${expectedImagePrefix}<sourceCommitSha>`,
+      `release.imageTag must equal ${expectedImagePrefix}<sourceCommitSha>`,
+    );
+  }
+
+  const catalogHasPrimaryCertificate =
+    workload.customDomainCertificateId !== null;
+  if (
+    (typeof customDomains.primary === 'string') !==
+    catalogHasPrimaryCertificate
+  ) {
+    errors.push(
+      'customDomains.primary must be set exactly when a primary custom-domain certificate is configured',
+    );
+  }
+  if (
+    customDomains.primary === null &&
+    (Array.isArray(additionalDomains) && additionalDomains.length > 0)
+  ) {
+    errors.push('customDomains.additional requires customDomains.primary');
+  }
+  if (
+    Array.isArray(additionalDomains) &&
+    additionalDomains.length !==
+      workload.additionalCustomDomainCertificateIds.length
+  ) {
+    errors.push(
+      `customDomains.additional must contain ${workload.additionalCustomDomainCertificateIds.length} hostname(s) to match the configured additional certificate slots`,
     );
   }
 
@@ -200,7 +293,7 @@ export const verifyRelease = async ({
   }
 
   let repository;
-  let release;
+  let githubRelease;
   let tagCommitSha;
   let releasePublishedAt;
   let releaseHtmlUrl;
@@ -219,15 +312,15 @@ export const verifyRelease = async ({
       );
       tagCommitSha = mainRef.object?.sha;
       releasePublishedAt = null;
-      releaseHtmlUrl = `https://github.com/${workload.repository}/commit/${payload.sourceCommitSha}`;
+      releaseHtmlUrl = `https://github.com/${workload.repository}/commit/${releasePayload.sourceCommitSha}`;
     } else {
-      release = await githubClient(
-        `https://api.github.com/repos/${workload.repository}/releases/${payload.releaseId}`,
+      githubRelease = await githubClient(
+        `https://api.github.com/repos/${workload.repository}/releases/${releasePayload.releaseId}`,
         { headers },
       );
 
       const ref = await githubClient(
-        `https://api.github.com/repos/${workload.repository}/git/ref/tags/${encodeURIComponent(payload.releaseTag)}`,
+        `https://api.github.com/repos/${workload.repository}/git/ref/tags/${encodeURIComponent(releasePayload.releaseTag)}`,
         { headers },
       );
 
@@ -240,8 +333,8 @@ export const verifyRelease = async ({
         errors.push('Release tag does not resolve to a commit');
       }
 
-      releasePublishedAt = release.published_at;
-      releaseHtmlUrl = release.html_url;
+      releasePublishedAt = githubRelease.published_at;
+      releaseHtmlUrl = githubRelease.html_url;
     }
   } catch (error) {
     return {
@@ -270,20 +363,20 @@ export const verifyRelease = async ({
   }
 
   if (!isMainChannel) {
-    if (release.draft === true) {
+    if (githubRelease.draft === true) {
       errors.push('Release is a draft');
     }
 
-    if (release.prerelease === true) {
+    if (githubRelease.prerelease === true) {
       errors.push('Release is a prerelease');
     }
 
-    if (!release.published_at) {
+    if (!githubRelease.published_at) {
       errors.push('Release is not published');
     }
 
-    if (release.tag_name !== payload.releaseTag) {
-      errors.push('Release tag_name does not match payload releaseTag');
+    if (githubRelease.tag_name !== releasePayload.releaseTag) {
+      errors.push('Release tag_name does not match release.releaseTag');
     }
   }
 
@@ -293,11 +386,11 @@ export const verifyRelease = async ({
         ? 'main branch commit SHA is missing or malformed'
         : 'Peeled tag commit SHA is missing or malformed',
     );
-  } else if (tagCommitSha !== payload.sourceCommitSha) {
+  } else if (tagCommitSha !== releasePayload.sourceCommitSha) {
     errors.push(
       isMainChannel
-        ? 'main HEAD commit does not match sourceCommitSha'
-        : 'Release tag commit does not match sourceCommitSha',
+        ? 'main HEAD commit does not match release.sourceCommitSha'
+        : 'Release tag commit does not match release.sourceCommitSha',
     );
   }
 
@@ -311,16 +404,22 @@ export const verifyRelease = async ({
     sourceRepository: workload.repository,
     sourceRepositoryId: workload.repositoryId,
     sourceRepositoryOwnerId: workload.repositoryOwnerId,
-    releaseId: String(payload.releaseId),
-    releaseTag: payload.releaseTag,
+    releaseId: String(releasePayload.releaseId),
+    releaseTag: releasePayload.releaseTag,
     releasePublishedAt,
     releaseHtmlUrl,
-    sourceCommitSha: payload.sourceCommitSha,
-    imageTag: payload.imageTag,
-    imageDigest: payload.imageDigest,
+    sourceCommitSha: releasePayload.sourceCommitSha,
+    imageTag: releasePayload.imageTag,
+    imageDigest: releasePayload.imageDigest,
     sourceRunId:
-      'sourceRunId' in payload ? String(payload.sourceRunId) : undefined,
-    releaseIdentityKey: `${payload.application}:${payload.releaseId}:${payload.sourceCommitSha}:${payload.imageDigest}`,
+      'sourceRunId' in releasePayload
+        ? String(releasePayload.sourceRunId)
+        : undefined,
+    customDomains: {
+      primary: customDomains.primary,
+      additional: additionalDomains,
+    },
+    releaseIdentityKey: `${payload.application}:${releasePayload.releaseId}:${releasePayload.sourceCommitSha}:${releasePayload.imageDigest}:${JSON.stringify(customDomains)}`,
     iacRepository: iacRepository ?? null,
     iacRepositoryId: iacRepositoryId ?? null,
   };

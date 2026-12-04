@@ -1,13 +1,13 @@
 name: Deploy single-container-web release
 
 # Generic production path for every workloads/* contract on stacks/single-container-web.
-# Source repos dispatch single-container-web-release-v1 (preferred) or a legacy
+# Source repos dispatch single-container-web-release-v2 (preferred) or a legacy
 # per-app alias. Application is always taken from client_payload.application.
 
 on:
   repository_dispatch:
     types:
-      - single-container-web-release-v1
+      - single-container-web-release-v2
       - qwik-website-release-v1
       - access-control-demo-release-v1
 
@@ -87,6 +87,7 @@ jobs:
       release-id: ${{ steps.verify.outputs.release-id }}
       release-tag: ${{ steps.verify.outputs.release-tag }}
       application: ${{ needs.resolve.outputs.application }}
+      custom-domains: ${{ steps.verify.outputs.custom-domains }}
     steps:
       - name: Check out IaC default branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -150,6 +151,7 @@ jobs:
             echo "image-digest=$(jq -er '.imageDigest' "${evidence_file}")"
             echo "release-id=$(jq -er '.releaseId' "${evidence_file}")"
             echo "release-tag=$(jq -er '.releaseTag' "${evidence_file}")"
+            echo "custom-domains=$(jq -c '.customDomains' "${evidence_file}")"
           } >> "${GITHUB_OUTPUT}"
 
           {
@@ -390,6 +392,12 @@ jobs:
           live_digest="$(jq -er '.imageDigest' "${evidence_file}")"
           if [[ "${planned_digest}" != "${live_digest}" ]]; then
             echo 'Release digest changed between plan and apply.' >&2
+            exit 1
+          fi
+          planned_domains='${{ needs.verify-release.outputs.custom-domains }}'
+          live_domains="$(jq -c '.customDomains' "${evidence_file}")"
+          if [[ "${planned_domains}" != "${live_domains}" ]]; then
+            echo 'Custom-domain inputs changed between plan and apply.' >&2
             exit 1
           fi
 

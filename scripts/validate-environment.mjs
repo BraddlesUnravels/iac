@@ -115,60 +115,35 @@ export const validateEnvironment = async (catalog) => {
       '/providers/Microsoft.App/managedEnvironments/' +
       `${workload.containerAppsEnvironmentName}/`;
 
-    const hasCustomDomain = workload.customDomainName !== null;
-    const hasCertificate = workload.certificateResourceId !== null;
-
-    if (hasCustomDomain !== hasCertificate) {
-      errors.push(
-        `${path}.customDomainName and certificateResourceId must both be set or both be null`,
-      );
-    }
+    const hasPrimaryCertificate = workload.customDomainCertificateId !== null;
+    const additionalCertificateIds =
+      workload.additionalCustomDomainCertificateIds ?? [];
 
     if (
-      hasCertificate &&
-      !workload.certificateResourceId
+      hasPrimaryCertificate &&
+      !workload.customDomainCertificateId
         .toLowerCase()
         .startsWith(certificatePrefix.toLowerCase())
     ) {
       errors.push(
-        `${path}.certificateResourceId must belong to the approved subscription, resource group, and Container Apps environment`,
+        `${path}.customDomainCertificateId must belong to the approved subscription, resource group, and Container Apps environment`,
       );
     }
 
-    const additionalCustomDomains = workload.additionalCustomDomains ?? [];
-
-    if (additionalCustomDomains.length > 0 && !hasCustomDomain) {
+    if (additionalCertificateIds.length > 0 && !hasPrimaryCertificate) {
       errors.push(
-        `${path}.additionalCustomDomains requires customDomainName and certificateResourceId`,
+        `${path}.additionalCustomDomainCertificateIds requires customDomainCertificateId`,
       );
     }
 
-    const domainNames = new Set(
-      hasCustomDomain ? [workload.customDomainName.toLowerCase()] : [],
-    );
-
-    for (const [index, domain] of additionalCustomDomains.entries()) {
-      const domainPath = `${path}.additionalCustomDomains[${index}]`;
-      const domainName = String(domain.name ?? '').toLowerCase();
-
-      if (!domainName) {
-        errors.push(`${domainPath}.name is required`);
-        continue;
-      }
-
-      if (domainNames.has(domainName)) {
-        errors.push(`${domainPath}.name duplicates another custom domain`);
-      }
-
-      domainNames.add(domainName);
-
+    for (const [index, certificateId] of additionalCertificateIds.entries()) {
       if (
-        !String(domain.certificateResourceId ?? '')
+        !certificateId
           .toLowerCase()
           .startsWith(certificatePrefix.toLowerCase())
       ) {
         errors.push(
-          `${domainPath}.certificateResourceId must belong to the approved subscription, resource group, and Container Apps environment`,
+          `${path}.additionalCustomDomainCertificateIds[${index}] must belong to the approved subscription, resource group, and Container Apps environment`,
         );
       }
     }
